@@ -7,6 +7,7 @@ import { useApp } from "../store/app";
 /** Complete snapshots a player advanced past before the foreground worker returned. */
 export function HistoryEquityBackfill() {
   const { history, iterations, historyEquity } = useApp();
+  const skipped = useRef(new WeakSet<object>());
   const attempted = useRef(new Set<string>());
   const [, retryNext] = useReducer((n) => n + 1, 0);
   let job:
@@ -18,6 +19,7 @@ export function HistoryEquityBackfill() {
       }
     | undefined;
   for (const entry of history) {
+    if (skipped.current.has(entry)) continue;
     for (const street of STREETS) {
       if (entry.game.equities[street]) continue;
       const input = [...entry.frames]
@@ -34,6 +36,7 @@ export function HistoryEquityBackfill() {
       }
     }
     if (job) break;
+    skipped.current.add(entry);
   }
   const key = job?.key;
   useEffect(() => {

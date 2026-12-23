@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import {
   Calculator,
+  Users,
   ChartNoAxesCombined,
   History,
   Settings as SettingsIcon,
@@ -10,6 +11,7 @@ import {
   WifiOff,
 } from "lucide-react";
 import { useRegisterSW } from "virtual:pwa-register/react";
+import { Profiles } from "./components/Profiles";
 import { Quick } from "./components/Quick";
 import { Setup } from "./components/Setup";
 import { GameTable } from "./components/Table";
@@ -20,6 +22,7 @@ import { useApp, flushStorage } from "./store/app";
 const tabs = [
   { id: "table", label: "牌桌", icon: Spade },
   { id: "quick", label: "快算", icon: Calculator },
+  { id: "players", label: "玩家", icon: Users },
   { id: "history", label: "复盘", icon: History },
   { id: "settings", label: "设置", icon: SettingsIcon },
 ] as const;
@@ -188,6 +191,7 @@ export default function App() {
           {tab === "table" ? (
             setup || !current ? (
               <Setup
+                existing={current?.config}
                 onBack={current ? () => setSetup(false) : undefined}
                 onSubmit={(config) => {
                   if (
@@ -212,6 +216,8 @@ export default function App() {
             )
           ) : tab === "quick" ? (
             <Quick iterations={iterations} />
+          ) : tab === "players" ? (
+            <Profiles />
           ) : tab === "history" ? (
             <HistoryPage />
           ) : (

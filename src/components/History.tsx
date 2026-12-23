@@ -10,7 +10,12 @@ import {
   Play,
   Pause,
 } from "lucide-react";
-import { type HistoryEntry, parseHistory, useApp } from "../store/app";
+import {
+  type HistoryEntry,
+  parseHistory,
+  parseProfiles,
+  useApp,
+} from "../store/app";
 import { getPlayer, STAGE_ZH, STREETS } from "../core/game";
 import { TableVisual } from "./Table";
 import { PlayingCard } from "./Cards";
@@ -144,7 +149,7 @@ function Replay({
           ))}
         </div>
         <div className="divider" />
-        <h2>各阶段权益</h2>
+        <h2>各阶段随机权益</h2>
         <div className="stage-equities">
           {STREETS.map((s) => (
             <div key={s}>
@@ -211,9 +216,18 @@ export function HistoryPage() {
   );
   function exportData() {
     const url = URL.createObjectURL(
-      new Blob([JSON.stringify({ version: 1, history }, null, 2)], {
-        type: "application/json",
-      }),
+      new Blob(
+        [
+          JSON.stringify({
+            version: 1,
+            history,
+            profiles: useApp.getState().profiles,
+          }),
+        ],
+        {
+          type: "application/json",
+        },
+      ),
     );
     const link = document.createElement("a");
     link.href = url;
@@ -260,6 +274,9 @@ export function HistoryPage() {
             />
           </label>
         </div>
+        <p className="note">
+          导出包含固定玩家、备注与已知手牌。清空历史会同时重置玩家统计，保留名单。
+        </p>
         <div className="history-actions">
           <button className="secondary" onClick={exportData}>
             <Download size={17} />
@@ -287,7 +304,8 @@ export function HistoryPage() {
             const f = e.target.files?.[0];
             if (f) {
               try {
-                importHistory(parseHistory(JSON.parse(await f.text())));
+                const data = JSON.parse(await f.text());
+                importHistory(parseHistory(data), parseProfiles(data.profiles));
                 setError("");
               } catch (err) {
                 setError((err as Error).message);

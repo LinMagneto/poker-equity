@@ -62,3 +62,67 @@ it("完成牌局后归档，验证导入及重复记录合并", async () => {
   await store.load();
   expect(useApp.getState().history).toEqual(history);
 });
+
+it("固定玩家跨局持久化、撤销、无损导入以及兼容旧数据", async () => {
+  const { parseProfiles, parseHistory } = await import("./app");
+  const { collectStats } = await import("../core/profiles");
+  const { notePlayer } = await import("../core/game");
+  const { readLocal, writeLocal } = await import("./database");
+  const store = useApp.getState();
+  const profile = { id: "vera", name: "小林", note: "喜欢在按钮位开池" };
+  store.saveProfile(profile);
+  store.createGame({
+    players: [
+      { id: 0, name: "Hero", stack: 100 },
+      { id: 1, name: "小林", profileId: profile.id, stack: 100 },
+    ],
+    button: 0,
+    heroId: 0,
+    sb: 5,
+    bb: 10,
+    ante: 0,
+  });
+  store.change((g) => act(g, 0, "Fold"));
+  const count = () =>
+    collectStats(useApp.getState().history).get(profile.id)?.hands ?? 0;
+  expect(count()).toBe(1);
+  store.undo();
+  expect(count()).toBe(0);
+  store.redo();
+  expect(count()).toBe(1);
+  store.change((g) => notePlayer(g, 1, "未亮牌"));
+  const { profiles, history } = useApp.getState();
+  const data = JSON.parse(JSON.stringify({ version: 1, profiles, history }));
+  store.clearHistory();
+  useApp.setState({ profiles: [] });
+  store.importHistory(parseHistory(data), parseProfiles(data.profiles));
+  store.importHistory(parseHistory(data), parseProfiles(data.profiles));
+  expect(count()).toBe(1);
+  expect(useApp.getState().profiles).toEqual([profile]);
+  expect(
+    useApp
+      .getState()
+      .history.some((e) => e.game.players[1].handNote === "未亮牌"),
+  ).toBe(true);
+  expect(() => parseProfiles([profile, profile])).toThrow();
+  const invalid = structuredClone(data);
+  invalid.history[0].game.events[1].decision.pot = -1;
+  expect(() => parseHistory(invalid)).toThrow();
+  store.next();
+  await flushStorage();
+  useApp.setState({ current: null, profiles: [] });
+  await store.load();
+  expect(useApp.getState().profiles).toEqual([profile]);
+  expect(useApp.getState().current?.players[1].profileId).toBe(profile.id);
+  const saved = await readLocal<import("./app").Saved>("app");
+  await writeLocal("app", {
+    ...saved,
+    profiles: undefined,
+    current: null,
+    past: [],
+    history: history.filter((h) => !h.game.players.some((p) => p.profileId)),
+  });
+  await store.load();
+  expect(useApp.getState().profiles).toEqual([]);
+  expect(useApp.getState().error).toBeNull();
+});

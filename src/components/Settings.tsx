@@ -67,7 +67,7 @@ export function Settings() {
             IndexedDB。
           </p>
         </div>
-        <p className="muted">Poker Equity · v1.0.0</p>
+        <p className="muted">Poker Equity · v1.1.0</p>
       </section>
     </div>
   );

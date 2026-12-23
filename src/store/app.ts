@@ -1,3 +1,4 @@
+import type { Profile } from "../core/profiles";
 import { create } from "zustand";
 import {
   type Game,
@@ -15,6 +16,7 @@ export interface HistoryEntry {
   frames: Game[];
 }
 export interface Saved {
+  profiles: Profile[];
   version: 1;
   current: Game | null;
   past: Game[];
@@ -24,6 +26,7 @@ export interface Saved {
   theme: "dark" | "light";
 }
 const initial: Saved = {
+  profiles: [],
   version: 1,
   current: null,
   past: [],
@@ -46,12 +49,14 @@ interface Store extends Saved {
   historyEquity: (id: string, street: Street, result: EquityResult) => void;
   setIterations: (n: number) => void;
   setTheme: (theme: Saved["theme"]) => void;
-  importHistory: (entries: HistoryEntry[]) => void;
+  saveProfile: (profile: Profile) => boolean;
+  importHistory: (entries: HistoryEntry[], profiles?: Profile[]) => void;
   clearHistory: () => void;
   clearError: () => void;
 }
 const payload = (s: Store): Saved => ({
   version: 1,
+  profiles: s.profiles,
   current: s.current,
   past: s.past,
   future: s.future,
@@ -114,6 +119,29 @@ const statuses = [
 ];
 const money = (n: unknown) =>
   typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
+function validId(id: unknown): id is string {
+  return typeof id === "string" && /^[a-zA-Z0-9_-]{1,80}$/.test(id);
+}
+export function parseProfiles(data: unknown): Profile[] {
+  if (data === undefined) return [];
+  if (
+    !Array.isArray(data) ||
+    data.some(
+      (p) =>
+        !p ||
+        !validId(p.id) ||
+        typeof p.name !== "string" ||
+        !p.name.trim() ||
+        p.name.length > 24 ||
+        typeof p.note !== "string" ||
+        p.note.length > 500 ||
+        (p.archived !== undefined && typeof p.archived !== "boolean"),
+    ) ||
+    new Set(data.map((p) => p.id)).size !== data.length
+  )
+    throw new Error("固定玩家档案无效");
+  return data;
+}
 function validFrame(value: unknown): value is Game {
   if (!value || typeof value !== "object") return false;
   const g = value as Game;
@@ -153,6 +181,9 @@ function validFrame(value: unknown): value is Game {
     g.players.some(
       (p) =>
         !p ||
+        (p.handNote !== undefined &&
+          (typeof p.handNote !== "string" || p.handNote.length > 240)) ||
+        (p.profileId !== undefined && !validId(p.profileId)) ||
         typeof p.name !== "string" ||
         !Number.isInteger(p.id) ||
         typeof p.position !== "string" ||
@@ -165,6 +196,8 @@ function validFrame(value: unknown): value is Game {
     )
   )
     return false;
+  const profiles = g.players.flatMap((p) => (p.profileId ? [p.profileId] : []));
+  if (new Set(profiles).size !== profiles.length) return false;
   const ids = new Set(g.players.map((p) => p.id));
   if (
     ids.size !== g.players.length ||
@@ -179,7 +212,23 @@ function validFrame(value: unknown): value is Game {
         !e ||
         !Number.isFinite(e.at) ||
         !stages.includes(e.stage) ||
-        typeof e.description !== "string",
+        typeof e.description !== "string" ||
+        (e.decision !== undefined &&
+          (!e.decision ||
+            !ids.has(e.decision.id) ||
+            e.stage !== e.decision.street ||
+            !stages.slice(0, 4).includes(e.stage) ||
+            !statuses.slice(1, 7).includes(e.decision.action) ||
+            typeof e.decision.canRaise !== "boolean" ||
+            ![
+              e.decision.amount,
+              e.decision.to,
+              e.decision.facing,
+              e.decision.owed,
+              e.decision.pot,
+              e.decision.effective,
+              e.decision.opponents,
+            ].every(money))),
     )
   )
     return false;
@@ -264,7 +313,7 @@ export const useApp = create<Store>((set, get) => ({
           )
             throw new Error("本地牌局格式无效");
           parseHistory({ version: 1, history: saved.history });
-          set(saved);
+          set({ ...saved, profiles: parseProfiles(saved.profiles) });
         }
         set({ ready: true, error: null });
       } catch (e) {
@@ -379,10 +428,51 @@ export const useApp = create<Store>((set, get) => ({
     set({ theme });
     persist();
   },
-  importHistory: (entries) => {
+  saveProfile: (profile) => {
+    const list = get().profiles;
+    const candidate = { ...profile, name: profile.name.trim() };
+    try {
+      parseProfiles([candidate]);
+    } catch {
+      set({ error: "请输入有效的固定玩家名称" });
+      return false;
+    }
+    if (
+      list.some(
+        (p) =>
+          p.id !== candidate.id &&
+          p.name.toLowerCase() === candidate.name.toLowerCase(),
+      )
+    ) {
+      set({ error: "同名档案已存在，请用不同昵称区分" });
+      return false;
+    }
+    set({
+      profiles: list.some((p) => p.id === candidate.id)
+        ? list.map((p) => (p.id === candidate.id ? candidate : p))
+        : [...list, candidate],
+      error: null,
+    });
+    persist();
+    return true;
+  },
+  importHistory: (entries, profiles = []) => {
+    const roster = new Map(get().profiles.map((p) => [p.id, p]));
+    for (const p of parseProfiles(profiles))
+      if (!roster.has(p.id)) roster.set(p.id, p);
+    for (const { game } of entries)
+      for (const p of game.players) {
+        if (p.profileId && !roster.has(p.profileId))
+          roster.set(p.profileId, {
+            id: p.profileId,
+            name: p.name.trim().slice(0, 24) || "固定玩家",
+            note: "",
+          });
+      }
     const map = new Map(get().history.map((e) => [e.game.id, e]));
     entries.forEach((e) => map.set(e.game.id, e));
     set({
+      profiles: [...roster.values()],
       history: [...map.values()].sort(
         (a, b) => b.game.started - a.game.started,
       ),

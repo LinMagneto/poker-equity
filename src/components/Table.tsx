@@ -1,4 +1,4 @@
-import { type CSSProperties, useEffect, useState } from "react";
+import { type CSSProperties, useEffect, useState, useMemo } from "react";
 import {
   ArrowRight,
   ChevronDown,
@@ -23,6 +23,8 @@ import {
   getPlayer,
   potTotal,
   setHole,
+  bindProfile,
+  notePlayer,
   setBoard,
   setDead,
   heroMetrics,
@@ -33,6 +35,10 @@ import { type Card, compact } from "../core/cards";
 import { calculatePots } from "../core/pots";
 import { CardSlots, PlayingCard } from "./Cards";
 import { EquityPanel, useEquity } from "./Equity";
+import { collectStats } from "../core/profiles";
+import { modelFor, uniformGrids } from "../core/ranges";
+import { AddProfile, PlayerSelect } from "./Profiles";
+import { Opponents, RevealList } from "./Prediction";
 import { useApp } from "../store/app";
 import { equityInputForGame, equityStreet, potEquity } from "../core/analysis";
 const fmt = (n: number) => n.toLocaleString("en-US");
@@ -150,6 +156,7 @@ function SeatSheet({
 }) {
   const change = useApp((s) => s.change);
   const [stack, setStack] = useState(player.stack);
+  const [note, setNote] = useState(player.handNote ?? "");
   const used = compact([
     ...game.board,
     ...game.players.flatMap((p) => p.hole),
@@ -175,6 +182,51 @@ function SeatSheet({
             <X />
           </button>
         </div>
+        {game.stage !== "Hand Complete" && (
+          <div className="profile-fields">
+            <label>
+              固定玩家
+              <PlayerSelect
+                value={player.profileId}
+                label="绑定固定玩家"
+                taken={game.players.map((p) => p.profileId)}
+                onChange={(profile) =>
+                  change((g) => bindProfile(g, player.id, profile))
+                }
+              />
+            </label>
+            {!player.profileId && (
+              <AddProfile
+                onAdd={(profile) =>
+                  change((g) => bindProfile(g, player.id, profile))
+                }
+              />
+            )}
+            <p className="note">绑定将覆盖本局该座位的全部行动。</p>
+          </div>
+        )}
+        {player.profileId && (
+          <div className="profile-fields">
+            <label>
+              本局观察
+              <textarea
+                placeholder="如，转牌过牌再加注，河牌未亮牌"
+                maxLength={240}
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+              />
+            </label>
+            <button
+              className="secondary"
+              disabled={(player.handNote ?? "") === note.trim()}
+              onClick={() =>
+                change((g) => notePlayer(g, player.id, note.trim()))
+              }
+            >
+              保存本局观察
+            </button>
+          </div>
+        )}
         <div className="metric-grid">
           <div>
             <span>剩余筹码</span>
@@ -390,6 +442,22 @@ function Showdown({ game }: { game: Game }) {
       <p className="note">
         已知全部手牌的底池自动比较牌型。其余底池请选择实际获胜者，可多选平分。
       </p>
+      <p className="note">可只填一张或留空。不亮牌照常统计行动和输赢。</p>
+      <RevealList game={game}>
+        {(p) => (
+          <CardSlots
+            small
+            title={p.name + " 手牌"}
+            cards={p.hole}
+            used={compact([
+              ...game.board,
+              ...game.dead,
+              ...game.players.flatMap((o) => o.hole),
+            ])}
+            onChange={(cards) => change((g) => setHole(g, p.id, cards))}
+          />
+        )}
+      </RevealList>
       {pots.map((p, i) => (
         <div className="showdown-pot" key={i}>
           <div className="row">
@@ -449,6 +517,7 @@ export function GameTable({
     past,
     future,
     iterations,
+    history,
     equity: saveEquity,
   } = useApp();
   const [seat, setSeat] = useState<number | null>(null);
@@ -460,7 +529,31 @@ export function GameTable({
       ...game.dead,
     ]);
   const input = equityInputForGame(game, iterations),
-    equity = useEquity(input);
+    baseline = useEquity(input);
+  const stats = useMemo(
+    () => collectStats(history, game.id),
+    [history, game.id],
+  );
+  const opponents = game.players.filter(
+    (p) => p.id !== hero.id && !p.out && !p.folded,
+  );
+  const prediction = input
+    ? {
+        ...input,
+        models: opponents.map((p) =>
+          modelFor(game, p, stats.get(p.profileId ?? "")),
+        ),
+      }
+    : null;
+  const informed = prediction?.models.some(
+    (m, i) => m.actions.length > 0 && prediction.opponents[i].length < 2,
+  );
+  const weighted = useEquity(informed ? prediction : null);
+  const equity = informed ? weighted : baseline;
+  const uniform = useMemo(
+    () => (!informed && input ? uniformGrids(input) : undefined),
+    [informed, baseline.key],
+  );
   const metrics = heroMetrics(game),
     pots = calculatePots(game.players);
   const weightedShare =
@@ -472,10 +565,10 @@ export function GameTable({
         ) / metrics.eligible
       : null;
   useEffect(() => {
-    if (!equity.result || !input) return;
+    if (!baseline.result || !input) return;
     const street = equityStreet(input);
-    if (street) saveEquity(street, equity.key, equity.result);
-  }, [equity.result, equity.key, saveEquity]);
+    if (street) saveEquity(street, baseline.key, baseline.result);
+  }, [baseline.result, baseline.key, saveEquity]);
   return (
     <div className="page game-page">
       <div className="page-title game-heading">
@@ -560,7 +653,7 @@ export function GameTable({
               <span className="muted">{fmt(hero.stack)} 筹码</span>
             </div>
             <div className="hero-equity">
-              <small>权益 EQUITY</small>
+              <small>{hero.folded ? "旁观记录" : "预测权益"}</small>
               <strong>
                 {equity.loading
                   ? "…"
@@ -584,6 +677,15 @@ export function GameTable({
               />
             )}
           </section>
+          {hero.folded && game.stage !== "Hand Complete" && (
+            <section className="notice">
+              <Info size={18} />
+              <div>
+                <strong>旁观记录中</strong>
+                <p>继续录入其他玩家的行动。结算后会更新固定玩家统计。</p>
+              </div>
+            </section>
+          )}
           {game.stage === "Showdown" ? (
             <Showdown game={game} />
           ) : game.stage === "Hand Complete" ? (
@@ -596,6 +698,27 @@ export function GameTable({
                   {a.winners.map((id) => getPlayer(game, id).name).join("、")}
                 </p>
               ))}
+              {game.players.filter((p) => !p.out && !p.folded).length === 1 && (
+                <>
+                  <p className="note">其他人已弃牌。赢家自愿亮牌时可补录。</p>
+                  <RevealList game={game}>
+                    {(p) => (
+                      <CardSlots
+                        small
+                        title={p.name + " 手牌"}
+                        cards={p.hole}
+                        used={used}
+                        onChange={(cards) =>
+                          change((g) => setHole(g, p.id, cards))
+                        }
+                      />
+                    )}
+                  </RevealList>
+                </>
+              )}
+              {game.players.some((p) => p.profileId) && (
+                <p className="note">点固定玩家座位可补充本局观察。</p>
+              )}
               <button className="primary wide" onClick={next}>
                 下一局 <ArrowRight size={18} />
               </button>
@@ -605,15 +728,27 @@ export function GameTable({
           )}
         </div>
         <div>
-          <EquityPanel
-            input={input}
-            {...equity}
-            opponentCount={
-              game.players.filter(
-                (p) => p.id !== hero.id && !p.folded && !p.out,
-              ).length
-            }
-          />
+          {!hero.folded && game.stage !== "Hand Complete" && (
+            <EquityPanel
+              input={prediction}
+              prediction
+              baseline={baseline.result}
+              {...equity}
+              opponentCount={
+                game.players.filter(
+                  (p) => p.id !== hero.id && !p.folded && !p.out,
+                ).length
+              }
+            />
+          )}
+          {game.stage !== "Hand Complete" && (
+            <Opponents
+              players={opponents}
+              stats={stats}
+              input={prediction}
+              grids={uniform ?? equity.result?.grids}
+            />
+          )}
           <section className="panel">
             <div className="section-head">
               <h2>底池与赔率</h2>

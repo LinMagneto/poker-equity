@@ -1,7 +1,9 @@
+import { distribution, gridIndex, likelihood, type RangeModel } from "./ranges";
 import { DECK, type Card, validateCards } from "./cards";
 import { evaluateUnchecked } from "./evaluator";
 
 export interface EquityInput {
+  models?: RangeModel[];
   hero: Card[];
   board: Card[];
   opponents: Card[][];
@@ -9,6 +11,7 @@ export interface EquityInput {
   iterations: number;
 }
 export interface EquityResult {
+  grids?: number[][];
   win: number;
   tie: number;
   lose: number;
@@ -32,6 +35,7 @@ export function calculateEquity(
   const started = performance.now();
   const { hero, board, opponents, dead, iterations } = input;
   if (
+    (input.models && input.models.length !== opponents.length) ||
     hero.length !== 2 ||
     board.length > 5 ||
     opponents.length < 1 ||
@@ -63,13 +67,20 @@ export function calculateEquity(
     samples = 0;
   const outcomes = new Map<number, number>();
   const groupCount = 1 << opponents.length;
-  const tally = (draws: Card[][]) => {
+  const grids = input.models?.map(() => Array<number>(169).fill(0));
+  let total = 0,
+    weightSquares = 0,
+    weightedShares = 0;
+  const tally = (draws: Card[][], weight = 1) => {
+    total += weight;
+    weightSquares += weight * weight;
     const completeBoard = [...board, ...draws[opponents.length]];
     const heroScore = evaluateUnchecked([...hero, ...completeBoard]);
     let tied = 1,
       betterMask = 0,
       tieMask = 0;
     for (let i = 0; i < opponents.length; i++) {
+      if (grids) grids[i][gridIndex([...opponents[i], ...draws[i]])] += weight;
       const value = evaluateUnchecked([
         ...opponents[i],
         ...draws[i],
@@ -82,21 +93,22 @@ export function calculateEquity(
       }
     }
     const outcome = betterMask * groupCount + tieMask;
-    outcomes.set(outcome, (outcomes.get(outcome) ?? 0) + 1);
+    outcomes.set(outcome, (outcomes.get(outcome) ?? 0) + weight);
     const lost = betterMask !== 0;
     const share = lost ? 0 : 1 / tied;
-    if (lost) losses++;
-    else if (tied > 1) ties++;
-    else wins++;
-    shares += share;
-    squares += share * share;
+    if (lost) losses += weight;
+    else if (tied > 1) ties += weight;
+    else wins += weight;
+    shares += share * weight;
+    weightedShares += share * weight * weight;
+    squares += share * share * weight * weight;
     samples++;
   };
   if (exact) {
     const draws: Card[][] = [];
-    function visit(group: number, available: Card[]) {
+    function visit(group: number, available: Card[], weight = 1) {
       if (group === groups.length) {
-        tally(draws);
+        tally(draws, weight);
         return;
       }
       const count = groups[group],
@@ -107,6 +119,14 @@ export function calculateEquity(
           visit(
             group + 1,
             available.filter((c) => !chosen.includes(c)),
+            weight *
+              (input.models?.[group]
+                ? likelihood(
+                    input.models[group],
+                    [...opponents[group], ...chosen],
+                    board,
+                  )
+                : 1),
           );
           return;
         }
@@ -123,6 +143,28 @@ export function calculateEquity(
       choose(0);
     }
     visit(0, deck);
+  } else if (input.models) {
+    const samplers = input.models.map((m, i) =>
+      distribution(deck, opponents[i], m, board),
+    );
+    for (let i = 0; i < iterations; i++) {
+      const used: Card[] = [],
+        draws: Card[][] = [];
+      let weight = 1;
+      for (const sample of samplers) {
+        const { cards, factor } = sample(used, random);
+        used.push(...cards);
+        draws.push(cards);
+        weight *= factor;
+      }
+      const pool = deck.filter((c) => !used.includes(c));
+      for (let j = 0; j < 5 - board.length; j++) {
+        const k = j + Math.floor(random() * (pool.length - j));
+        [pool[j], pool[k]] = [pool[k], pool[j]];
+      }
+      draws.push(pool.slice(0, 5 - board.length));
+      tally(draws, weight);
+    }
   } else {
     const pool = [...deck];
     for (let i = 0; i < iterations; i++) {
@@ -140,7 +182,7 @@ export function calculateEquity(
       );
     }
   }
-  const equity = shares / samples;
+  const equity = Math.min(1, shares / total);
   // Equity against every subset of available opponents is independent of chip amounts.
   // Derive all subset shares from the outcome histogram without resampling.
   const popcount = new Uint8Array(groupCount);
@@ -156,19 +198,29 @@ export function calculateEquity(
       if (mask === 0) break;
     }
   }
-  for (let mask = 0; mask < groupCount; mask++) subsetEquities[mask] /= samples;
+  for (let mask = 0; mask < groupCount; mask++)
+    subsetEquities[mask] = Math.min(1, subsetEquities[mask] / total);
   return {
     subsetEquities,
-    win: wins / samples,
-    tie: ties / samples,
-    lose: losses / samples,
+    grids: grids?.map((grid) => grid.map((w) => w / total)),
+    win: wins / total,
+    tie: ties / total,
+    lose: losses / total,
     equity,
     samples,
     exact,
     ms: performance.now() - started,
     error: exact
       ? 0
-      : 1.96 *
-        Math.sqrt(Math.max(0, squares / samples - equity ** 2) / samples),
+      : (1.96 *
+          Math.sqrt(
+            Math.max(
+              0,
+              squares -
+                2 * equity * weightedShares +
+                equity ** 2 * weightSquares,
+            ),
+          )) /
+        total,
   };
 }

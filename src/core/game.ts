@@ -36,6 +36,7 @@ export const ACTION_ZH: Record<PlayerStatus, string> = {
   Out: "离桌",
 };
 export interface PlayerConfig {
+  profileId?: string;
   id: number;
   name: string;
   stack: number;
@@ -49,6 +50,7 @@ export interface GameConfig {
   button: number;
 }
 export interface Player extends PlayerConfig {
+  handNote?: string;
   initial: number;
   position: string;
   street: number;
@@ -59,7 +61,21 @@ export interface Player extends PlayerConfig {
   actedAt: number | null;
   hole: (Card | null)[];
 }
+export interface Decision {
+  id: number;
+  action: Action;
+  street: Street;
+  amount: number;
+  to: number;
+  facing: number;
+  owed: number;
+  pot: number;
+  effective: number;
+  canRaise: boolean;
+  opponents: number;
+}
 export interface GameEvent {
+  decision?: Decision;
   at: number;
   stage: Stage;
   description: string;
@@ -115,6 +131,9 @@ export const getPlayer = (g: Game, id: number) => {
 const event = (g: Game, description: string) =>
   g.events.push({ at: Date.now(), stage: g.stage, description });
 function configValid(c: GameConfig) {
+  const profiles = c.players.flatMap((p) => (p.profileId ? [p.profileId] : []));
+  if (new Set(profiles).size !== profiles.length)
+    throw new Error("同一位固定玩家只能占一个座位");
   if (
     c.players.length < 2 ||
     c.players.length > 10 ||
@@ -395,6 +414,29 @@ export function act(
       action +
       (amount ? " " + amount + "（至 " + p.street + "）" : ""),
   );
+  const others = live(original).filter((o) => o.id !== id);
+  g.events[g.events.length - 1].decision = {
+    id,
+    action,
+    street: g.stage as Street,
+    amount,
+    to: p.street,
+    facing: original.currentBet,
+    owed: legal.owed,
+    pot: potTotal(original),
+    effective: Math.min(
+      getPlayer(original, id).stack,
+      Math.max(
+        0,
+        ...others.map(
+          (o) =>
+            o.stack + Math.max(0, o.street - getPlayer(original, id).street),
+        ),
+      ),
+    ),
+    canRaise: legal.canRaise,
+    opponents: others.length,
+  };
   advance(g, id);
   return g;
 }
@@ -412,12 +454,47 @@ function validateKnown(g: Game) {
   if (known.length + needed > 52)
     throw new Error("剩余牌不足以补齐手牌和公共牌");
 }
+export function notePlayer(original: Game, id: number, note: string) {
+  const g = cloneGame(original),
+    p = getPlayer(g, id);
+  if (!p.profileId || note.length > 240) throw new Error("本局观察无效");
+  p.handNote = note;
+  event(g, p.name + " 更新本局观察");
+  return g;
+}
+export function bindProfile(
+  original: Game,
+  id: number,
+  profile?: { id: string; name: string },
+): Game {
+  if (original.stage === "Hand Complete") throw new Error("请在结算前绑定玩家");
+  if (
+    profile &&
+    original.players.some((p) => p.id !== id && p.profileId === profile.id)
+  )
+    throw new Error("固定玩家已在其他座位");
+  const g = cloneGame(original),
+    p = getPlayer(g, id);
+  p.profileId = profile?.id;
+  if (profile) p.name = profile.name;
+  const seat = g.config.players.find((o) => o.id === id)!;
+  seat.name = p.name;
+  seat.profileId = p.profileId;
+  event(
+    g,
+    p.position + " " + p.name + (profile ? " 绑定固定玩家" : " 取消绑定"),
+  );
+  return g;
+}
 export function setHole(
   original: Game,
   id: number,
   cards: (Card | null)[],
 ): Game {
-  if (original.stage === "Hand Complete" || cards.length !== 2)
+  if (
+    (original.stage === "Hand Complete" && live(original).length > 1) ||
+    cards.length !== 2
+  )
     throw new Error("不能修改手牌");
   const g = cloneGame(original);
   getPlayer(g, id).hole = cards;
@@ -534,6 +611,7 @@ export function nextHand(g: Game): Game {
   const players = g.players.map((p) => ({
     id: p.id,
     name: p.name,
+    profileId: p.profileId,
     stack: p.stack,
   }));
   const ids = players

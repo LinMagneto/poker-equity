@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { ArrowLeft, Minus, Plus, Crown, UserRound, Play } from "lucide-react";
-import type { GameConfig } from "../core/game";
+import { AddProfile, PlayerSelect } from "./Profiles";
+import { useApp } from "../store/app";
+import type { GameConfig, PlayerConfig } from "../core/game";
 export function Setup({
   onSubmit,
   onBack,
@@ -12,7 +14,8 @@ export function Setup({
 }) {
   const [count, setCount] = useState(existing?.players.length ?? 6);
   const [stack, setStack] = useState(existing?.players[0].stack ?? 1000);
-  const [players, setPlayers] = useState(
+  const profiles = useApp((s) => s.profiles);
+  const [players, setPlayers] = useState<PlayerConfig[]>(
     Array.from(
       { length: 10 },
       (_, id) =>
@@ -52,7 +55,13 @@ export function Setup({
         onSubmit={(e) => {
           e.preventDefault();
           onSubmit({
-            players: players.slice(0, count),
+            players: players
+              .slice(0, count)
+              .map((p) => ({
+                ...p,
+                name:
+                  profiles.find((v) => v.id === p.profileId)?.name ?? p.name,
+              })),
             heroId: hero,
             button,
             sb,
@@ -160,23 +169,51 @@ export function Setup({
             <h2>座位设置</h2>
             <span className="muted">点击标记 Hero / BTN</span>
           </div>
+          <AddProfile />
+          <p className="note">
+            添加后，在对应座位选择固定玩家。临时玩家不会跨局统计。
+          </p>
           <div className="setup-players">
             {players.slice(0, count).map((p, i) => (
               <div className="setup-row" key={p.id}>
                 <span className="seat-number">{i + 1}</span>
-                <input
-                  aria-label={"玩家 " + (i + 1) + " 名称"}
-                  value={p.name}
-                  required
-                  maxLength={24}
-                  onChange={(e) =>
-                    setPlayers((old) =>
-                      old.map((v, j) =>
-                        j === i ? { ...v, name: e.target.value } : v,
-                      ),
-                    )
-                  }
-                />
+                <div className="seat-identity">
+                  {profiles.length > 0 && (
+                    <PlayerSelect
+                      label={"座位 " + (i + 1) + " 固定玩家"}
+                      value={p.profileId}
+                      taken={players.slice(0, count).map((v) => v.profileId)}
+                      onChange={(profile) =>
+                        setPlayers((old) =>
+                          old.map((v, j) =>
+                            i === j
+                              ? {
+                                  ...v,
+                                  profileId: profile?.id,
+                                  name: profile?.name ?? "Player " + (i + 1),
+                                }
+                              : v,
+                          ),
+                        )
+                      }
+                    />
+                  )}
+                  {!p.profileId && (
+                    <input
+                      aria-label={"玩家 " + (i + 1) + " 名称"}
+                      value={p.name}
+                      required
+                      maxLength={24}
+                      onChange={(e) =>
+                        setPlayers((old) =>
+                          old.map((v, j) =>
+                            j === i ? { ...v, name: e.target.value } : v,
+                          ),
+                        )
+                      }
+                    />
+                  )}
+                </div>
                 <input
                   aria-label={"玩家 " + (i + 1) + " 筹码"}
                   required

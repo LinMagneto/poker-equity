@@ -22,7 +22,7 @@ export function useEquity(input: EquityInput | null) {
       setState({ key, result: null, error: "计算线程启动失败" });
     worker.postMessage(input);
     return () => worker.terminate();
-    // The serialized input deliberately excludes betting state.
+    // Model inputs include decisions so betting changes invalidate the prediction.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
   return {
@@ -41,6 +41,8 @@ export function EquityPanel({
   error,
   opponentCount,
   compactView = false,
+  prediction = false,
+  baseline,
 }: {
   input: EquityInput | null;
   result: EquityResult | null;
@@ -48,6 +50,8 @@ export function EquityPanel({
   error?: string;
   opponentCount?: number;
   compactView?: boolean;
+  prediction?: boolean;
+  baseline?: EquityResult | null;
 }) {
   const best =
     input && input.hero.length + input.board.length >= 5
@@ -59,7 +63,8 @@ export function EquityPanel({
     >
       <div className="section-head">
         <div className="eyebrow">
-          <Activity size={15} /> 实时权益 EQUITY
+          <Activity size={15} />{" "}
+          {prediction ? "行为预测权益" : "实时权益 EQUITY"}
         </div>
         <span className="badge">
           {loading
@@ -78,6 +83,17 @@ export function EquityPanel({
           <b>{best}</b>
         </div>
       </div>
+      {prediction && (
+        <div className="row comparison">
+          <span>随机权益 {percent(baseline?.equity)}</span>
+          {result && baseline && (
+            <b>
+              {result.equity > baseline.equity ? "+" : ""}
+              {((result.equity - baseline.equity) * 100).toFixed(1)} 个百分点
+            </b>
+          )}
+        </div>
+      )}
       <div className="distribution">
         <div
           style={{
@@ -122,8 +138,10 @@ export function EquityPanel({
       </div>
       {!compactView && (
         <p className="note">
-          <Info size={14} /> 未知对手手牌均匀随机。模拟误差为权益的近似 95%
-          区间，实际对手策略会改变胜率。
+          <Info size={14} />{" "}
+          {prediction
+            ? "按手牌范围估算摊牌份额。误差仅反映抽样，不含对手模型偏差或后续弃牌。"
+            : "未知对手手牌均匀随机。模拟误差为权益的近似 95% 区间，实际对手策略会改变胜率。"}
         </p>
       )}
     </section>
