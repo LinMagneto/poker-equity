@@ -38,8 +38,16 @@ const worker = assets.find(
 assert.ok(worker, "Missing equity worker bundle");
 const advisor = assets.find((name) => /^advisor\.worker-.*\.js$/.test(name));
 assert.ok(advisor, "Missing advisor worker bundle");
+assert.ok(
+  assets.some((name) => /^scan\.worker-.*\.js$/.test(name)),
+  "Missing scanner worker",
+);
+assert.ok(
+  assets.some((name) => /^glyph-.*\.bin$/.test(name)),
+  "Missing scanner model",
+);
 for (const asset of assets) {
-  if (/\.(js|css)$/.test(asset))
+  if (/\.(js|css|bin)$/.test(asset))
     assert.ok(
       serviceWorker.includes("assets/" + asset),
       "Missing precache: " + asset,

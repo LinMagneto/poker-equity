@@ -43,7 +43,7 @@ export default defineConfig({
         ],
       },
       workbox: {
-        globPatterns: ["**/*.{js,css,html,png,webmanifest,woff2,svg}"],
+        globPatterns: ["**/*.{js,css,html,png,webmanifest,woff2,svg,bin}"],
         navigateFallback: "/poker-equity/index.html",
         cleanupOutdatedCaches: true,
       },

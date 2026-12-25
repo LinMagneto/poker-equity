@@ -45,7 +45,9 @@ export function CardSlots({
   used,
   title,
   small = false,
+  pauseAt,
 }: {
+  pauseAt?: number;
   cards: (Card | null)[];
   onChange: (cards: (Card | null)[]) => void;
   used: Card[];
@@ -59,7 +61,7 @@ export function CardSlots({
     next[index] = card;
     onChange(next);
     const empty = next.findIndex((c, i) => i > index && c === null);
-    setIndex(card !== null && empty >= 0 ? empty : null);
+    setIndex(card !== null && empty >= 0 && empty !== pauseAt ? empty : null);
   }
   return (
     <>

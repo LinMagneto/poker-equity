@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import {
   Calculator,
+  ScanLine,
   Users,
   ChartNoAxesCombined,
   History,
@@ -12,6 +13,7 @@ import {
 } from "lucide-react";
 import { useRegisterSW } from "virtual:pwa-register/react";
 import { Profiles } from "./components/Profiles";
+import { Scan } from "./components/Scan";
 import { Quick } from "./components/Quick";
 import { Setup } from "./components/Setup";
 import { GameTable } from "./components/Table";
@@ -21,6 +23,7 @@ import { HistoryEquityBackfill } from "./components/HistoryEquityBackfill";
 import { useApp, flushStorage } from "./store/app";
 const tabs = [
   { id: "table", label: "牌桌", icon: Spade },
+  { id: "scan", label: "扫牌", icon: ScanLine },
   { id: "quick", label: "快算", icon: Calculator },
   { id: "players", label: "玩家", icon: Users },
   { id: "history", label: "复盘", icon: History },
@@ -214,6 +217,8 @@ export default function App() {
                 onSetup={() => setSetup(true)}
               />
             )
+          ) : tab === "scan" ? (
+            <Scan iterations={iterations} />
           ) : tab === "quick" ? (
             <Quick iterations={iterations} />
           ) : tab === "players" ? (
