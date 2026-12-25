@@ -133,13 +133,13 @@ export default function App() {
             </button>
           )}
           <i className="status-dot" />
-          {offline ? (
+          {saving ? (
+            "保存中"
+          ) : offline ? (
             <>
               <WifiOff size={14} />
               离线
             </>
-          ) : saving ? (
-            "保存中"
           ) : (
             "本地数据"
           )}

@@ -1,6 +1,8 @@
 import { type CSSProperties, useEffect, useState, useMemo } from "react";
 import {
   ArrowRight,
+  ArrowLeftRight,
+  Move,
   ChevronDown,
   ChevronUp,
   Coins,
@@ -31,6 +33,13 @@ import {
   correctStack,
   settle,
 } from "../core/game";
+import {
+  changeLayout,
+  isSmallBlind,
+  requiresRestart,
+  type LayoutChange,
+} from "../core/layout";
+import { useSeatDrag } from "./useSeatDrag";
 import { type Card, compact } from "../core/cards";
 import { calculatePots } from "../core/pots";
 import { CardSlots, PlayingCard } from "./Cards";
@@ -50,13 +59,18 @@ export function TableVisual({
   game,
   onBoard,
   onSeat,
+  onSwap,
 }: {
   game: Game;
   onBoard?: (c: (Card | null)[]) => void;
   onSeat?: (id: number) => void;
+  onSwap?: (from: number, to: number) => void;
 }) {
   const all = game.players;
-  const heroIndex = all.findIndex((p) => p.id === game.config.heroId);
+  const bottom = all.findIndex(
+    (p) => p.id === (game.config.bottomSeat ?? game.config.heroId),
+  );
+  const { drag, handlers } = useSeatDrag(onSwap);
   const used = compact([
     ...game.board,
     ...all.flatMap((p) => p.hole),
@@ -106,7 +120,7 @@ export function TableVisual({
         </div>
       </div>
       {all.map((p, i) => {
-        const angle = ((i - heroIndex) * Math.PI * 2) / all.length;
+        const angle = ((i - bottom) * Math.PI * 2) / all.length;
         const style = {
           left: 50 + Math.sin(angle) * 38 + "%",
           top: 50 + Math.cos(angle) * (all.length <= 3 ? 35 : 39) + "%",
@@ -118,9 +132,12 @@ export function TableVisual({
             key={p.id}
             type="button"
             style={style}
-            onClick={() => onSeat?.(p.id)}
+            {...handlers(p.id, onSeat)}
             className={
               "seat " +
+              (onSwap ? "movable " : "") +
+              (p.id === drag?.from ? "lifting " : "") +
+              (p.id === drag?.target ? "swap-target " : "") +
               (isHero ? "hero-seat " : "") +
               (acting ? "acting " : "") +
               (p.folded ? "folded " : "") +
@@ -145,16 +162,33 @@ export function TableVisual({
           </button>
         );
       })}
+      {drag && (
+        <div
+          aria-live="polite"
+          className="seat-ghost"
+          style={{
+            left: `clamp(min(30vw,115px), ${drag.x}px, 100vw - min(30vw,115px))`,
+            top: Math.max(100, drag.y),
+          }}
+        >
+          <ArrowLeftRight size={15} />
+          {drag.target === null
+            ? getPlayer(game, drag.from).name
+            : "松手交换 · " + getPlayer(game, drag.target).name}
+        </div>
+      )}
     </div>
   );
 }
 function SeatSheet({
   player,
   game,
+  onLayout,
   onClose,
 }: {
   player: Player;
   game: Game;
+  onLayout: (edit: LayoutChange) => void;
   onClose: () => void;
 }) {
   const change = useApp((s) => s.change);
@@ -185,6 +219,76 @@ function SeatSheet({
             <X />
           </button>
         </div>
+        {game.stage !== "Hand Complete" && (
+          <div className="seat-tools">
+            {isSmallBlind(player) ? (
+              <label className="seat-tool selected">
+                <Coins size={16} />
+                当前小盲 · 转移
+                <select
+                  aria-label="转移小盲"
+                  value=""
+                  onChange={(e) => {
+                    if (e.target.value)
+                      onLayout({
+                        type: "smallBlind",
+                        seat: Number(e.target.value),
+                      });
+                  }}
+                >
+                  <option value="" disabled>
+                    选择新小盲
+                  </option>
+                  {game.players
+                    .filter((p) => p.id !== player.id && p.initial > 0)
+                    .map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name} · {p.position}
+                      </option>
+                    ))}
+                </select>
+              </label>
+            ) : (
+              <button
+                className="seat-tool"
+                disabled={!player.initial}
+                onClick={() =>
+                  onLayout({ type: "smallBlind", seat: player.id })
+                }
+              >
+                <Coins size={16} />
+                {player.initial ? "设为小盲" : "离桌不可设盲"}
+              </button>
+            )}
+            <label className="seat-tool">
+              <ArrowLeftRight size={16} />
+              交换座位
+              <select
+                aria-label="交换座位"
+                value=""
+                onChange={(e) => {
+                  if (e.target.value)
+                    onLayout({
+                      type: "swap",
+                      from: player.id,
+                      to: Number(e.target.value),
+                    });
+                }}
+              >
+                <option value="" disabled>
+                  选择交换玩家
+                </option>
+                {game.players
+                  .filter((p) => p.id !== player.id)
+                  .map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name} · {p.position}
+                    </option>
+                  ))}
+              </select>
+            </label>
+          </div>
+        )}
         {game.stage !== "Hand Complete" && (
           <div className="profile-fields">
             <label>
@@ -295,7 +399,11 @@ function Betting({ game }: { game: Game }) {
   const [expanded, setExpanded] = useState(false);
   useEffect(() => {
     setCustom("");
-  }, [game.actor, game.currentBet]);
+  }, [
+    game.actor,
+    game.currentBet,
+    game.players.find((p) => p.id === game.actor)?.name,
+  ]);
   if (!legal) return null;
   const player = getPlayer(game, legal.id);
   const doAct = (a: Action, to?: number) =>
@@ -538,6 +646,24 @@ export function GameTable({
     equity: saveEquity,
   } = useApp();
   const [seat, setSeat] = useState<number | null>(null);
+  function rearrange(edit: LayoutChange) {
+    const restart = requiresRestart(game, edit);
+    if (restart) {
+      const action =
+        edit.type === "swap"
+          ? `交换 ${getPlayer(game, edit.from).name} 和 ${getPlayer(game, edit.to).name} 的座位`
+          : `将 ${getPlayer(game, edit.seat).name} 设为小盲`;
+      if (
+        !window.confirm(
+          action +
+            "？本局将重新下盲，清除已录入的行动和公共牌。保留手牌、死牌、备注和修正后的起始筹码。调整后可撤销。",
+        )
+      )
+        return;
+    }
+    change((g) => changeLayout(g, edit, restart));
+    setSeat(null);
+  }
   const [details, setDetails] = useState(false);
   const hero = getPlayer(game, game.config.heroId),
     used = compact([
@@ -639,7 +765,18 @@ export function GameTable({
               game={game}
               onBoard={(c) => change((g) => setBoard(g, c))}
               onSeat={setSeat}
+              onSwap={
+                game.stage === "Hand Complete"
+                  ? undefined
+                  : (from, to) => rearrange({ type: "swap", from, to })
+              }
             />
+            {game.stage !== "Hand Complete" && (
+              <div className="seat-hint">
+                <Move size={13} />
+                长按拖到另一座位互换 · 点座位设置小盲
+              </div>
+            )}
             <div className="table-footer">
               <span>本轮 / 累计投入</span>
               <span>
@@ -742,7 +879,7 @@ export function GameTable({
               </button>
             </section>
           ) : (
-            <Betting game={game} />
+            <Betting key={game.layoutRevision} game={game} />
           )}
         </div>
         <div>
@@ -889,6 +1026,7 @@ export function GameTable({
         <SeatSheet
           key={seat}
           player={getPlayer(game, seat)}
+          onLayout={rearrange}
           game={game}
           onClose={() => setSeat(null)}
         />

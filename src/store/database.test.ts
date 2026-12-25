@@ -171,3 +171,48 @@ it("决策标签和全下标记可持久化、撤销、导出和校验", async (
   data.history[0].game.events[1].decision.reads[0].trait = "未知";
   expect(() => parseHistory(data)).toThrow();
 });
+
+it("调整盲位后撤销恢复，刷新保留新位置，旧布局的动作不进入复盘", async () => {
+  const { changeLayout } = await import("../core/layout");
+  const { parseHistory } = await import("./app");
+  const store = useApp.getState();
+  store.createGame({
+    heroId: 0,
+    button: 0,
+    ante: 0,
+    sb: 5,
+    bb: 10,
+    players: [0, 1, 2].map((id) => ({ name: "Seat" + id, id, stack: 100 })),
+  });
+  store.change((g) => act(g, 0, "Call"));
+  const original = useApp.getState().current;
+  store.change((g) => changeLayout(g, { type: "smallBlind", seat: 2 }, true));
+  store.undo();
+  expect(useApp.getState().current).toEqual(original);
+  store.redo();
+  store.change((g) => changeLayout(g, { type: "swap", from: 0, to: 1 }));
+  await flushStorage();
+  useApp.setState({ current: null, past: [] });
+  await store.load();
+  expect(useApp.getState().current?.config).toMatchObject({
+    heroId: 1,
+    bottomSeat: 0,
+    button: 1,
+  });
+  store.change((g) => act(g, 1, "Fold"));
+  store.change((g) => act(g, 2, "Fold"));
+  const history = parseHistory({
+    version: 1,
+    history: useApp.getState().history,
+  });
+  expect(history[0].frames).toHaveLength(3);
+  expect(history[0].frames.every((f) => f.config.heroId === 1)).toBe(true);
+  expect(history[0].frames[0].events.some((e) => e.decision)).toBe(false);
+  store.undo();
+  expect(
+    useApp.getState().history.some((h) => h.game.id === original?.id),
+  ).toBe(false);
+  store.redo();
+  expect(useApp.getState().history[0].frames).toHaveLength(3);
+  await flushStorage();
+});

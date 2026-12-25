@@ -96,7 +96,14 @@ function archive(history: HistoryEntry[], game: Game, frames: Game[]) {
   if (game.stage !== "Hand Complete")
     return history.filter((h) => h.game.id !== game.id);
   return [
-    { game, frames: [...frames, game] },
+    // Earlier layouts stay undoable but their superseded decisions do not enter replay.
+    {
+      game,
+      frames: [
+        ...frames.filter((f) => f.layoutRevision === game.layoutRevision),
+        game,
+      ],
+    },
     ...history.filter((h) => h.game.id !== game.id),
   ];
 }
@@ -150,6 +157,7 @@ function validFrame(value: unknown): value is Game {
   if (
     typeof g.id !== "string" ||
     !Number.isFinite(g.started) ||
+    (g.layoutRevision !== undefined && !money(g.layoutRevision)) ||
     !Number.isInteger(g.number) ||
     !Array.isArray(g.players) ||
     g.players.length < 2 ||
@@ -204,6 +212,7 @@ function validFrame(value: unknown): value is Game {
   if (
     ids.size !== g.players.length ||
     !ids.has(g.config.heroId) ||
+    (g.config.bottomSeat !== undefined && !ids.has(g.config.bottomSeat)) ||
     !ids.has(g.button) ||
     (g.actor !== null && !ids.has(g.actor))
   )

@@ -42,6 +42,7 @@ export interface PlayerConfig {
   stack: number;
 }
 export interface GameConfig {
+  bottomSeat?: number;
   players: PlayerConfig[];
   heroId: number;
   sb: number;
@@ -88,6 +89,7 @@ export interface Award {
   winners: number[];
 }
 export interface Game {
+  layoutRevision?: number;
   id: string;
   number: number;
   started: number;
@@ -448,7 +450,7 @@ export function act(
   advance(g, id);
   return g;
 }
-function validateKnown(g: Game) {
+export function validateKnown(g: Game) {
   const known = compact([
     ...g.players.flatMap((p) => p.hole),
     ...g.board,
