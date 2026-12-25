@@ -62,6 +62,8 @@ export interface Player extends PlayerConfig {
   hole: (Card | null)[];
 }
 export interface Decision {
+  jam?: boolean;
+  reads?: import("./behavior").Read[];
   id: number;
   action: Action;
   street: Street;
@@ -357,7 +359,12 @@ export function act(
   action: Action,
   target?: number,
 ): Game {
-  const g = cloneGame(original),
+  // Betting mutates only seat balances/status, game scalars and newly appended events.
+  const g: Game = {
+      ...original,
+      players: original.players.map((p) => ({ ...p })),
+      events: original.events.slice(),
+    },
     legal = legalActions(g);
   if (!legal || legal.id !== id) throw new Error("当前不是该玩家的行动回合");
   const p = getPlayer(g, id);
@@ -421,6 +428,7 @@ export function act(
     street: g.stage as Street,
     amount,
     to: p.street,
+    jam: p.stack === 0 && amount > 0,
     facing: original.currentBet,
     owed: legal.owed,
     pot: potTotal(original),

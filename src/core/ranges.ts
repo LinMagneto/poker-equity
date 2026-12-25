@@ -14,6 +14,7 @@ export interface RangeModel {
     checkRaise: boolean;
   })[];
   stats?: Stats;
+  trait?: import("./behavior").Trait;
 }
 
 export function modelFor(g: Game, p: Player, stats?: Stats): RangeModel {
@@ -68,6 +69,9 @@ const percentiles = new Map(
     (scores.indexOf(x) + scores.lastIndexOf(x) + 1) / (2 * scores.length),
   ]),
 );
+export function preflopPower(h: Card[]) {
+  return 1 - percentiles.get(strength(h[0], h[1]))!;
+}
 export function gridIndex(h: Card[]) {
   const i = 14 - Math.max(...h.map(rank)),
     j = 14 - Math.min(...h.map(rank));
@@ -102,7 +106,7 @@ export function uniformGrids(input: EquityInput) {
     return grid.map((w) => w / total);
   });
 }
-function features(h: Card[], board: Card[]) {
+export function features(h: Card[], board: Card[]) {
   const all = [...h, ...board],
     value = evaluateUnchecked(all);
   const name = handName(value);
@@ -173,6 +177,8 @@ export function likelihood(model: RangeModel, h: Card[], board: Card[]) {
   const { stats: s, position, bb, seats } = model;
   const q = percentiles.get(strength(h[0], h[1]))!;
   let w = 1;
+  const read = model.trait;
+  const influence = 25 / (25 + (s?.pre ?? 0));
   const byStreet = new Map<string, ReturnType<typeof features>>();
   for (const a of model.actions) {
     const attack = aggressive(a);
@@ -207,6 +213,16 @@ export function likelihood(model: RangeModel, h: Card[], board: Card[]) {
         if (attack && !reraised)
           width *= Math.pow(tilt(s.looseOpens, s.opensShown, 0.18), 0.23);
       }
+      width *=
+        1 +
+        influence *
+          (read === "偏紧谨慎"
+            ? -0.32
+            : read === "激进施压" && attack
+              ? 0.34
+              : read === "爱抓诈唬" && !attack
+                ? 0.28
+                : 0);
       if (short && attack) width *= 1.32;
       if (attack && !reraised)
         width *= Math.max(0.78, 1 - 0.035 * Math.max(0, a.opponents - 2));
@@ -228,11 +244,15 @@ export function likelihood(model: RangeModel, h: Card[], board: Card[]) {
     if (!byStreet.has(a.street))
       byStreet.set(a.street, features(h, board.slice(0, n)));
     const { made, draw } = byStreet.get(a.street)!;
-    const activity = s
-      ? a.cbet
-        ? tilt(s.cbet, s.cbetChances, 0.55)
-        : tilt(s.attacks, s.post, 0.31)
-      : 1;
+    const activity =
+      (1 +
+        influence *
+          (read === "激进施压" ? 0.6 : read === "偏紧谨慎" ? -0.35 : 0)) *
+      (s
+        ? a.cbet
+          ? tilt(s.cbet, s.cbetChances, 0.55)
+          : tilt(s.attacks, s.post, 0.31)
+        : 1);
     const bluff =
       s && n === 5 ? Math.sqrt(tilt(s.riverHigh, s.riverShown, 0.15, 24)) : 1;
     const spr = a.effective / Math.max(1, a.pot);
@@ -250,6 +270,7 @@ export function likelihood(model: RangeModel, h: Card[], board: Card[]) {
         0.98,
       );
     } else if (a.action === "Check") {
+      if (read === "强牌慢打") w *= 1 + influence * made * 0.85;
       w *= clamp(1 - activity * (0.12 + 0.52 * made + 0.16 * draw), 0.12, 0.98);
     } else {
       w *=

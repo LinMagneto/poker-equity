@@ -1,4 +1,5 @@
-import { useRef, useState } from "react";
+import { DecisionReview, ReviewSummary } from "./Advisor";
+import { useMemo, useRef, useState } from "react";
 import {
   ChevronLeft,
   ChevronRight,
@@ -131,6 +132,15 @@ function Replay({
           {frame.events.at(-1)?.description}
         </p>
         <div className="divider" />
+        <DecisionReview
+          entry={entry}
+          index={index}
+          jump={(i) => {
+            setPlaying(false);
+            setIndex(i);
+          }}
+        />
+        <div className="divider" />
         <h2>玩家筹码变化</h2>
         <div className="event-list">
           {frame.players.map((p) => (
@@ -209,10 +219,14 @@ export function HistoryPage() {
   const [error, setError] = useState(""),
     [confirm, setConfirm] = useState(false);
   const file = useRef<HTMLInputElement>(null);
-  const visible = history.filter(
-    (h) =>
-      (!from || h.game.started >= new Date(from + "T00:00:00").getTime()) &&
-      (!to || h.game.started <= new Date(to + "T23:59:59.999").getTime()),
+  const visible = useMemo(
+    () =>
+      history.filter(
+        (h) =>
+          (!from || h.game.started >= new Date(from + "T00:00:00").getTime()) &&
+          (!to || h.game.started <= new Date(to + "T23:59:59.999").getTime()),
+      ),
+    [from, to, history],
   );
   function exportData() {
     const url = URL.createObjectURL(
@@ -275,7 +289,7 @@ export function HistoryPage() {
           </label>
         </div>
         <p className="note">
-          导出包含固定玩家、备注与已知手牌。清空历史会同时重置玩家统计，保留名单。
+          导出包含固定玩家、性格标签、备注与已知手牌。清空历史会同时重置玩家统计，保留名单。
         </p>
         <div className="history-actions">
           <button className="secondary" onClick={exportData}>
@@ -316,6 +330,7 @@ export function HistoryPage() {
         />
         {error && <p className="error">{error}</p>}
       </section>
+      <ReviewSummary entries={visible} />
       {visible.length === 0 ? (
         <section className="panel empty-state">
           <HistoryIcon size={34} />

@@ -1,3 +1,4 @@
+import { traits } from "../core/behavior";
 import type { Profile } from "../core/profiles";
 import { create } from "zustand";
 import {
@@ -135,6 +136,7 @@ export function parseProfiles(data: unknown): Profile[] {
         p.name.length > 24 ||
         typeof p.note !== "string" ||
         p.note.length > 500 ||
+        (p.trait !== undefined && !traits.includes(p.trait)) ||
         (p.archived !== undefined && typeof p.archived !== "boolean"),
     ) ||
     new Set(data.map((p) => p.id)).size !== data.length
@@ -220,6 +222,14 @@ function validFrame(value: unknown): value is Game {
             !stages.slice(0, 4).includes(e.stage) ||
             !statuses.slice(1, 7).includes(e.decision.action) ||
             typeof e.decision.canRaise !== "boolean" ||
+            (e.decision.jam !== undefined &&
+              typeof e.decision.jam !== "boolean") ||
+            (e.decision.reads !== undefined &&
+              (!Array.isArray(e.decision.reads) ||
+                e.decision.reads.length > 10 ||
+                e.decision.reads.some(
+                  (r) => !r || !ids.has(r.id) || !traits.includes(r.trait),
+                ))) ||
             ![
               e.decision.amount,
               e.decision.to,

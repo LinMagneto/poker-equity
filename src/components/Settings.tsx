@@ -51,7 +51,10 @@ export function Settings() {
             </button>
           ))}
         </div>
-        <p className="note">当合法分配不超过 50,000 种时，自动执行精确枚举。</p>
+        <p className="note">
+          权益面板在合法分配不超过 50,000 种时自动枚举。决策助手独立使用固定的
+          5,000 组样本比较操作。
+        </p>
       </section>
       <section className="panel">
         <h2>设备与隐私</h2>
@@ -67,7 +70,7 @@ export function Settings() {
             IndexedDB。
           </p>
         </div>
-        <p className="muted">Poker Equity · v1.1.0</p>
+        <p className="muted">Poker Equity · v1.2.0</p>
       </section>
     </div>
   );

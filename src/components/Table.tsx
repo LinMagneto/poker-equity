@@ -35,6 +35,9 @@ import { type Card, compact } from "../core/cards";
 import { calculatePots } from "../core/pots";
 import { CardSlots, PlayingCard } from "./Cards";
 import { EquityPanel, useEquity } from "./Equity";
+import { Advisor } from "./Advisor";
+import { readsFor } from "../core/advisor";
+import { earlier } from "../core/behavior";
 import { collectStats } from "../core/profiles";
 import { modelFor, uniformGrids } from "../core/ranges";
 import { AddProfile, PlayerSelect } from "./Profiles";
@@ -296,7 +299,14 @@ function Betting({ game }: { game: Game }) {
   if (!legal) return null;
   const player = getPlayer(game, legal.id);
   const doAct = (a: Action, to?: number) =>
-    change((g) => act(g, player.id, a, to));
+    change((g) => {
+      const next = act(g, player.id, a, to);
+      if (player.id === g.config.heroId) {
+        const d = next.events[g.events.length].decision!;
+        d.reads = readsFor(g, useApp.getState().profiles);
+      }
+      return next;
+    });
   const betAction = game.currentBet === 0 ? "Bet" : "Raise";
   const target =
     custom === "" ? legal.minTo : Number(custom) + (by ? game.currentBet : 0);
@@ -341,6 +351,12 @@ function Betting({ game }: { game: Game }) {
           最小加注至 <strong>{fmt(legal.minTo)}</strong>
         </span>
       </div>
+      {legal.id === game.config.heroId &&
+        (player.hole.includes(null) ? (
+          <p className="coach">录入两张手牌后查看行动建议</p>
+        ) : (
+          <Advisor game={game} fill={usePreset} />
+        ))}
       <div className="actions">
         <button className="action fold" onClick={() => doAct("Fold")}>
           弃牌 <small>Fold</small>
@@ -518,6 +534,7 @@ export function GameTable({
     future,
     iterations,
     history,
+    profiles,
     equity: saveEquity,
   } = useApp();
   const [seat, setSeat] = useState<number | null>(null);
@@ -531,7 +548,7 @@ export function GameTable({
   const input = equityInputForGame(game, iterations),
     baseline = useEquity(input);
   const stats = useMemo(
-    () => collectStats(history, game.id),
+    () => collectStats(earlier(history, game)),
     [history, game.id],
   );
   const opponents = game.players.filter(
@@ -540,9 +557,10 @@ export function GameTable({
   const prediction = input
     ? {
         ...input,
-        models: opponents.map((p) =>
-          modelFor(game, p, stats.get(p.profileId ?? "")),
-        ),
+        models: opponents.map((p) => ({
+          ...modelFor(game, p, stats.get(p.profileId ?? "")),
+          trait: profiles.find((o) => o.id === p.profileId)?.trait,
+        })),
       }
     : null;
   const informed = prediction?.models.some(

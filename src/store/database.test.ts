@@ -126,3 +126,48 @@ it("固定玩家跨局持久化、撤销、无损导入以及兼容旧数据", a
   expect(useApp.getState().profiles).toEqual([]);
   expect(useApp.getState().error).toBeNull();
 });
+
+it("决策标签和全下标记可持久化、撤销、导出和校验", async () => {
+  const { parseHistory, parseProfiles } = await import("./app");
+  const profile = {
+    id: "read",
+    name: "阿飞",
+    note: "",
+    trait: "强牌慢打" as const,
+  };
+  expect(() => parseProfiles([{ ...profile, trait: "未知" }])).toThrow();
+  const store = useApp.getState();
+  store.saveProfile(profile);
+  store.createGame({
+    players: [
+      { id: 0, name: "Hero", stack: 100 },
+      { id: 1, name: "阿飞", stack: 100, profileId: "read" },
+    ],
+    heroId: 0,
+    button: 0,
+    sb: 5,
+    bb: 10,
+    ante: 0,
+  });
+  store.change((g) => {
+    const next = act(g, 0, "All-in");
+    next.events[g.events.length].decision!.reads = [
+      { id: 1, trait: profile.trait },
+    ];
+    return next;
+  });
+  store.change((g) => act(g, 1, "Fold"));
+  store.undo();
+  store.redo();
+  await flushStorage();
+  const data = JSON.parse(
+    JSON.stringify({ version: 1, history: useApp.getState().history }),
+  );
+  const d = parseHistory(data)[0].game.events.find((e) => e.decision)?.decision;
+  expect(d).toMatchObject({
+    jam: true,
+    reads: [{ id: 1, trait: profile.trait }],
+  });
+  data.history[0].game.events[1].decision.reads[0].trait = "未知";
+  expect(() => parseHistory(data)).toThrow();
+});

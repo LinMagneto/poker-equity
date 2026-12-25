@@ -86,6 +86,7 @@ export function Opponents({
                 )}
               </div>
             </summary>
+            {profile?.trait && <p>性格标签 · {profile.trait}</p>}
             {profile?.note && <p>备注 · {profile.note}</p>}
             {!!actions?.length && (
               <p>

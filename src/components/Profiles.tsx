@@ -10,6 +10,13 @@ import {
   type Stats,
 } from "../core/profiles";
 import { ACTION_ZH, STAGE_ZH, type Game, type Player } from "../core/game";
+import {
+  learn,
+  traits,
+  tendency,
+  type Behavior,
+  type Trait,
+} from "../core/behavior";
 import { cardLabel, compact } from "../core/cards";
 
 export function AddProfile({ onAdd }: { onAdd?: (p: Profile) => void }) {
@@ -155,7 +162,90 @@ function HandLine({ g, p }: { g: Game; p: Player }) {
     </details>
   );
 }
-function ProfileDetails({ profile, s }: { profile: Profile; s: Stats }) {
+function Habits({ b }: { b: Behavior }) {
+  const score = b.prediction,
+    cr = b.by.get("过牌后可加注");
+  return (
+    <details className="hand-line">
+      <summary>面对下注的反应 · {b.total.n} 次</summary>
+      <p>{tendency(b) || "近期尚无明显变化，或样本不足。"}</p>
+      <div className="metric-grid trends">
+        {[...b.by.entries()]
+          .filter(
+            ([k]) =>
+              !k.includes("过牌") && !/^(Preflop|Flop|Turn|River).+/.test(k),
+          )
+          .map(([k, c]) => (
+            <div key={k}>
+              <span>{STAGE_ZH[k as Game["stage"]] ?? k} · 弃牌</span>
+              <strong>
+                {rate(c.fold, c.n)}{" "}
+                <small>
+                  {c.fold}/{c.n}
+                </small>
+              </strong>
+            </div>
+          ))}
+        <div>
+          <span>面对全下 · 跟注</span>
+          <strong>
+            {(() => {
+              const c = b.by.get("面对全下");
+              return c ? rate(c.n - c.fold - c.raise, c.n) : "—";
+            })()}
+          </strong>
+        </div>
+        <div>
+          <span>过牌后反加注</span>
+          <strong>
+            {cr ? rate(cr.raise, cr.n) : "—"}{" "}
+            <small>
+              {cr?.raise ?? 0}/{cr?.n ?? 0}
+            </small>
+          </strong>
+        </div>
+        <div>
+          <span>河牌大额进攻</span>
+          <strong>
+            {rate(b.river.raise, b.river.n)}{" "}
+            <small>
+              {b.river.raise}/{b.river.n}
+            </small>
+          </strong>
+        </div>
+      </div>
+      <p>
+        按跟注额与扣除该金额后的底池之比分组，小注 ≤ 34%，中注 ≤
+        75%，其余为大注。河牌大额进攻按加注增量至少为跟注后底池的 75% 统计。
+      </p>
+      {score.n > 0 && (
+        <>
+          <p>
+            逐局回测 · 反应预测命中 {rate(score.hits, score.n)}（{score.hits}/
+            {score.n}）
+          </p>
+          <p>
+            平均预测弃牌 {rate(score.expectedFold, score.n)} · 实际弃牌{" "}
+            {rate(score.fold, score.n)} · 弃牌均方误差{" "}
+            {(score.loss / score.n).toFixed(3)}
+          </p>
+          <p>
+            仅用每局之前的频率预测弃、跟、加三类反应，不含标签和未知底牌修正。均方误差越小越好。
+          </p>
+        </>
+      )}
+    </details>
+  );
+}
+function ProfileDetails({
+  profile,
+  s,
+  b,
+}: {
+  profile: Profile;
+  s: Stats;
+  b?: Behavior;
+}) {
   const { history, saveProfile } = useApp();
   const [draft, setDraft] = useState(profile);
   const [limit, setLimit] = useState(10);
@@ -170,6 +260,7 @@ function ProfileDetails({ profile, s }: { profile: Profile; s: Stats }) {
         局，其中 {s.unshown} 局底牌不全
       </p>
       <Trends s={s} />
+      {b && <Habits b={b} />}
       <p className="note">
         分母为可观察的行动机会。河牌高牌比例仅参考已知双牌，不能直接代表诈唬率。
       </p>
@@ -182,6 +273,27 @@ function ProfileDetails({ profile, s }: { profile: Profile; s: Stats }) {
             onChange={(e) => setDraft({ ...draft, name: e.target.value })}
           />
         </label>
+        <label>
+          性格标签
+          <select
+            className="player-select"
+            value={draft.trait ?? ""}
+            onChange={(e) =>
+              setDraft({
+                ...draft,
+                trait: (e.target.value as Trait) || undefined,
+              })
+            }
+          >
+            <option value="">仅用历史记录</option>
+            {traits.map((t) => (
+              <option key={t}>{t}</option>
+            ))}
+          </select>
+        </label>
+        <p className="note">
+          标签辅助估算手牌与反应，样本增加后影响减弱。文字备注仅供自己查看。
+        </p>
         <label>
           观察备注
           <textarea
@@ -204,7 +316,9 @@ function ProfileDetails({ profile, s }: { profile: Profile; s: Stats }) {
             className="primary"
             disabled={
               !draft.name.trim() ||
-              (profile.name === draft.name && profile.note === draft.note)
+              (profile.name === draft.name &&
+                profile.note === draft.note &&
+                profile.trait === draft.trait)
             }
             onClick={() =>
               saveProfile({ ...draft, archived: profile.archived })
@@ -230,6 +344,7 @@ export function Profiles() {
   const { profiles, history } = useApp();
   const [archived, setArchived] = useState(false);
   const stats = useMemo(() => collectStats(history), [history]);
+  const habits = useMemo(() => learn(history), [history]);
   const visible = profiles.filter((p) => !!p.archived === archived);
   return (
     <div className="page">
@@ -280,6 +395,7 @@ export function Profiles() {
             <summary>
               <strong>{p.name}</strong>{" "}
               <span className="badge accent">{style(s)}</span>
+              {p.trait && <span className="badge">{p.trait}</span>}
               <div className="row">
                 <span>
                   {s.hands} 局 · 入池 {rate(s.vpip, s.pre)} · 加注{" "}
@@ -290,7 +406,7 @@ export function Profiles() {
                 </b>
               </div>
             </summary>
-            <ProfileDetails profile={p} s={s} />
+            <ProfileDetails profile={p} s={s} b={habits.get(p.id)} />
           </details>
         );
       })}

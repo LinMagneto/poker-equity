@@ -36,6 +36,8 @@ const worker = assets.find(
   (name) => name.startsWith("equity.worker-") && name.endsWith(".js"),
 );
 assert.ok(worker, "Missing equity worker bundle");
+const advisor = assets.find((name) => /^advisor\.worker-.*\.js$/.test(name));
+assert.ok(advisor, "Missing advisor worker bundle");
 for (const asset of assets) {
   if (/\.(js|css)$/.test(asset))
     assert.ok(
@@ -48,6 +50,7 @@ assert.ok(main);
 const bundledApp = await read("assets/" + main);
 assert.ok(bundledApp.includes(base + "sw.js"));
 assert.ok(bundledApp.includes(base + "assets/" + worker));
+assert.ok(bundledApp.includes(base + "assets/" + advisor));
 console.log(
   "GitHub Pages base, manifest, update mode, icons, app assets and offline worker verified.",
 );

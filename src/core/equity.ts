@@ -31,6 +31,8 @@ function combinations(n: number, k: number) {
 export function calculateEquity(
   input: EquityInput,
   random = Math.random,
+  observe?: (holes: Card[][], scores: number[], weight: number) => void,
+  exactLimit = EXACT_LIMIT,
 ): EquityResult {
   const started = performance.now();
   const { hero, board, opponents, dead, iterations } = input;
@@ -56,9 +58,9 @@ export function calculateEquity(
   for (const size of groups) {
     states *= combinations(remaining, size);
     remaining -= size;
-    if (states > EXACT_LIMIT) break;
+    if (states > exactLimit) break;
   }
-  const exact = states <= EXACT_LIMIT;
+  const exact = states <= exactLimit;
   let wins = 0,
     ties = 0,
     losses = 0,
@@ -76,6 +78,7 @@ export function calculateEquity(
     weightSquares += weight * weight;
     const completeBoard = [...board, ...draws[opponents.length]];
     const heroScore = evaluateUnchecked([...hero, ...completeBoard]);
+    const scores = observe ? [heroScore] : undefined;
     let tied = 1,
       betterMask = 0,
       tieMask = 0;
@@ -86,12 +89,19 @@ export function calculateEquity(
         ...draws[i],
         ...completeBoard,
       ]);
+      scores?.push(value);
       if (value > heroScore) betterMask |= 1 << i;
       if (value === heroScore) {
         tied++;
         tieMask |= 1 << i;
       }
     }
+    if (observe && scores)
+      observe(
+        opponents.map((h, i) => [...h, ...draws[i]]),
+        scores,
+        weight,
+      );
     const outcome = betterMask * groupCount + tieMask;
     outcomes.set(outcome, (outcomes.get(outcome) ?? 0) + weight);
     const lost = betterMask !== 0;

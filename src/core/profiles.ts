@@ -7,6 +7,7 @@ export interface Profile {
   name: string;
   note: string;
   archived?: boolean;
+  trait?: import("./behavior").Trait;
 }
 export const decisions = (g: Game) =>
   g.events.flatMap((e) => (e.decision ? [e.decision] : []));
